@@ -139,6 +139,23 @@ export async function getPlaylist(id) {
     return (await withProviders((p) => p.playlist, (p) => p.playlist(id))) || [];
 }
 
+/**
+ * 读取网易云歌单的名称（经酒馆服务器的网页访问接口）。只发送歌单编号。
+ * 读不到时返回空字符串，不抛出错误。
+ */
+export async function getPlaylistName(id) {
+    try {
+        const c = globalThis.SillyTavern.getContext();
+        const url = `https://music.163.com/api/v6/playlist/detail?id=${encodeURIComponent(id)}&n=0`;
+        const res = await fetch('/api/search/visit', { method: 'POST', headers: c.getRequestHeaders(), body: JSON.stringify({ url, html: false }) });
+        if (!res.ok) return '';
+        const j = JSON.parse(await res.text());
+        return String((j.playlist && j.playlist.name) || '').trim().slice(0, 40);
+    } catch (e) {
+        return '';
+    }
+}
+
 const playlistSearchCache = new Map();
 
 /**

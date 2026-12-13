@@ -1643,39 +1643,12 @@
     font-size: 24px;
 }
 
-.stm-scene-list {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-}
-
-.stm-scene-row {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    padding-bottom: 12px;
-    border-bottom: 1px solid var(--stm-border);
-}
-
-.stm-scene-top {
-    display: flex;
-    gap: 8px;
-}
-
-.stm-scene-top .stm-input {
-    flex: 1;
-}
-
-.stm-scene-edit > .stm-text-btn {
-    align-self: flex-start;
-}
-
 .stm-scenes {
     padding: 14px 2px 4px;
 }
 
-.stm-scenes .stm-sec-title {
-    margin-bottom: 8px;
+.stm-scenes .stm-set-desc {
+    margin: 2px 0 10px;
 }
 
 .stm-thumb.stm-thumb-round {

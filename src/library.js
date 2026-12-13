@@ -1,7 +1,7 @@
 // 歌库：收藏、歌单、最近播放、播放次数、收听时长。数据只保存在本地（酒馆的扩展设置里）。
 
 import { settings, save } from './settings.js';
-import { searchSongs, getPlaylist, getQQPlaylist } from './sources.js';
+import { searchSongs, getPlaylist, getPlaylistName, getQQPlaylist } from './sources.js';
 
 const RECENT_MAX = 100;
 const KEEP_DAYS = 120;          // 每小时收听时长保留的天数
@@ -209,11 +209,14 @@ export async function resolveShort(url) {
     return m ? m[1] : null;
 }
 
-/** 读取网易云歌单并存为本地歌单，返回 { list, count }。 */
+/**
+ * 读取网易云歌单并存为本地歌单，返回 { list, count }。
+ * 未填写名称时使用网易云中的歌单名；读不到歌单名时用「导入的歌单 + 编号」。
+ */
 export async function importPlaylist(id, name) {
-    const tracks = await getPlaylist(id);
+    const [tracks, title] = await Promise.all([getPlaylist(id), name ? '' : getPlaylistName(id)]);
     if (!tracks.length) throw new Error('empty');
-    const list = createList(name || `导入的歌单 ${id}`, 'netease');
+    const list = createList(name || title || `导入的歌单 ${id}`, 'netease');
     return { list, count: addToList(list.id, tracks) };
 }
 

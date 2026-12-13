@@ -8,7 +8,7 @@ import * as rec from './rec.js';
 import * as library from './library.js';
 import * as strip from './strip.js';
 import * as my from './my.js';
-import { build as buildSettings, refreshBlockList } from './settingsUi.js';
+import { build as buildSettings, refreshBlockList, onLongPress, askText } from './settingsUi.js';
 import * as spring from './spring.js';
 
 const MIN_W = 280;
@@ -260,7 +260,8 @@ function toggleFormAnimated() {
     const toForm = isCard() ? 'full' : 'card';
     const animated = canSlide() && panel.classList.contains('stm-open');
     const first = panel.getBoundingClientRect();
-    const r0 = formRun ? formRun.radius() : parseFloat(getComputedStyle(panel).borderTopLeftRadius) || 0;
+    // 卡片形式下的圆角：切到全屏时取切换前的值，切回卡片时取切换后的值
+    let cardR = formRun ? formRun.radius() : parseFloat(getComputedStyle(panel).borderTopLeftRadius) || 0;
     if (formRun) { formRun.cancel(); formRun = null; }
     settings().panelForm = toForm;
     save();
@@ -268,41 +269,48 @@ function toggleFormAnimated() {
     if (!animated) return;
     const last = panel.getBoundingClientRect();
     if (!last.width || !last.height) return;
-    const r1 = parseFloat(getComputedStyle(panel).borderTopLeftRadius) || 0;
+    if (toForm === 'card') cardR = parseFloat(getComputedStyle(panel).borderTopLeftRadius) || 0;
     const sx0 = first.width / last.width, sy0 = first.height / last.height;
     const dx0 = first.left - last.left, dy0 = first.top - last.top;
-    const kids = [...panel.children].map((c) => [c, c.offsetLeft, c.offsetTop]);
-    const at = (p) => ({ sx: sx0 + (1 - sx0) * p, sy: sy0 + (1 - sy0) * p, dx: dx0 * (1 - p), dy: dy0 * (1 - p), r: r0 + (r1 - r0) * p });
+    const kids = [...panel.children].filter((c) => c.offsetWidth && c.offsetHeight).map((c) => [c, c.offsetLeft, c.offsetTop]);
+    const at = (p) => ({ sx: sx0 + (1 - sx0) * p, sy: sy0 + (1 - sy0) * p, dx: dx0 * (1 - p), dy: dy0 * (1 - p) });
+    // 关键帧里只放 transform：含有其他属性（例如圆角）时，浏览器会把整段动画放到主线程逐帧重绘，造成卡顿
     const targets = [[panel, (p) => {
         const s = at(p);
-        return { transformOrigin: '0 0', transform: `translate(${s.dx}px, ${s.dy}px) scale(${s.sx}, ${s.sy})`, borderRadius: `${s.r / s.sx}px / ${s.r / s.sy}px` };
+        return { transform: `translate(${s.dx}px, ${s.dy}px) scale(${s.sx}, ${s.sy})` };
     }]];
     for (const [c, ox, oy] of kids) {
         targets.push([c, (p) => {
             const s = at(p);
-            return { transformOrigin: '0 0', transform: `translate(${(1 / s.sx - 1) * ox}px, ${(1 / s.sy - 1) * oy}px) scale(${1 / s.sx}, ${1 / s.sy})` };
+            return { transform: `translate(${(1 / s.sx - 1) * ox}px, ${(1 / s.sy - 1) * oy}px) scale(${1 / s.sx}, ${1 / s.sy})` };
         }]);
     }
+    // 圆角在动画期间固定不变：按卡片一端的缩放比例修正，使卡片一端的圆角与静止时相同；
+    // 全屏一端因此带有同样大小的圆角，动画结束时恢复为直角。
+    const cs = at(toForm === 'full' ? 0 : 1);
+    const radius = `${cardR / cs.sx}px / ${cardR / cs.sy}px`;
     // 新布局的第一帧需要重新绘制背景模糊，耗时可能较长；动画的时钟在这一帧期间照常走，会造成跳帧。
     // 因此先把面板定在起点，等新布局画出一帧后再开始动画。
-    const origin = panel.style.transformOrigin;
-    const hold = () => { for (const [el, fr] of targets) Object.assign(el.style, fr(0)); };
+    const hold = () => {
+        for (const [el, fr] of targets) { el.style.transformOrigin = '0 0'; el.style.transform = fr(0).transform; }
+        panel.style.borderRadius = radius;
+    };
     const release = () => {
-        for (const [el] of targets) { el.style.transform = ''; el.style.transformOrigin = ''; el.style.borderRadius = ''; }
-        panel.style.transformOrigin = origin;
+        for (const [el] of targets) { el.style.transform = ''; el.style.transformOrigin = ''; }
+        panel.style.borderRadius = '';
     };
     let ctl = null;
     const run = {
         cancel: () => { if (ctl) ctl.cancel(); release(); panel.classList.remove('stm-form-moving'); },
-        radius: () => at(ctl ? ctl.value() : 0).r,
+        radius: () => cardR,
     };
     formRun = run;
     panel.classList.add('stm-form-moving');
     hold();
     requestAnimationFrame(() => requestAnimationFrame(() => {
         if (formRun !== run) return;
+        // 起点的内联样式保留到动画结束（动画的值优先于内联样式），transform-origin 和圆角在此期间不变
         ctl = spring.animate({ from: 0, to: 1, rest: 0.001, targets });
-        release();
         ctl.finished.then((done) => { if (done && formRun === run) { formRun = null; run.cancel(); } });
     }));
 }
@@ -1329,30 +1337,72 @@ function renderPick() {
             list.appendChild(row);
         });
     }
-    box.append(bar, list, sceneBar(), h('div', 'stm-set-desc stm-pick-note', '「重新推荐」使用同一组标签检索另一批歌曲，不调用模型。情境：选中后，其说明从下一次推荐起附加给模型，其检索词在下一次检索（包括「重新推荐」）时附加；再点一次取消。相关设置位于「设置」中的「剧情配乐」。'));
+    box.append(bar, list, sceneBar(), h('div', 'stm-set-desc stm-pick-note', '「重新推荐」使用同一组标签检索另一批歌曲，不调用模型。相关设置位于「设置」中的「剧情配乐」。'));
 }
 
-/** 选歌页的情境按钮：单选，再点一次取消。按钮内容在设置中编辑。 */
+/**
+ * 选歌页的情境按钮：单选，再点一次取消。
+ * 增删的做法与设置中的语言偏好相同：末尾的「＋」添加；长按任一情境后，每个情境右上角出现 ×，点 × 删除，点其他地方退出。
+ */
 function sceneBar() {
     const r = settings().rec;
     const wrap = h('div', 'stm-scenes');
-    wrap.appendChild(h('div', 'stm-sec-title', '情境'));
+    wrap.append(h('div', 'stm-sec-title', '情境'), h('div', 'stm-set-desc', '选中后，推荐偏向该情境；再点一次取消。长按可删除。'));
     const chips = h('div', 'stm-chips');
+    const setEditing = (on) => {
+        chips.classList.toggle('stm-editing', on);
+        if (!on) return;
+        const exit = (e) => {
+            if (e.target.closest && e.target.closest('.stm-chip-x')) return;
+            document.removeEventListener('pointerdown', exit, true);
+            chips.classList.remove('stm-editing');
+        };
+        setTimeout(() => document.addEventListener('pointerdown', exit, true), 0);
+    };
     const render = () => {
+        const editing = chips.classList.contains('stm-editing');
         chips.replaceChildren();
-        for (const sc of r.scenes) {
-            const b = h('button', 'stm-chip stm-press', sc.name);
+        r.scenes.forEach((sc, i) => {
+            const b = h('button', 'stm-chip stm-chip-lang stm-press', sc.name);
             b.type = 'button';
             b.classList.toggle('stm-on', r.scene === sc.name);
             b.title = sc.prompt;
             b.addEventListener('click', () => {
                 r.scene = r.scene === sc.name ? '' : sc.name;
                 save();
-                for (const x of chips.children) x.classList.toggle('stm-on', x.textContent === r.scene);
+                [...chips.children].forEach((x, j) => x.classList.toggle('stm-on', !!r.scenes[j] && r.scenes[j].name === r.scene));
             });
+            onLongPress(b, () => setEditing(true));
+            const x = h('span', 'stm-chip-x');
+            x.setAttribute('role', 'button');
+            x.title = `删除 ${sc.name}`;
+            x.appendChild(h('i', 'fa-solid fa-xmark'));
+            x.addEventListener('click', (e) => {
+                e.stopPropagation();
+                if (r.scene === sc.name) r.scene = '';
+                r.scenes.splice(i, 1);
+                save();
+                render();
+            });
+            b.appendChild(x);
             chips.appendChild(b);
-        }
-        if (!r.scenes.length) chips.appendChild(h('div', 'stm-set-desc', '尚无情境。可在设置中添加。'));
+        });
+        chips.classList.toggle('stm-editing', editing && r.scenes.length > 0);
+        const add = h('button', 'stm-chip stm-chip-add stm-press');
+        add.type = 'button';
+        add.title = '添加情境';
+        add.setAttribute('aria-label', '添加情境');
+        add.appendChild(h('i', 'fa-solid fa-plus'));
+        add.addEventListener('click', async () => {
+            const name = (await askText('情境名称')).slice(0, 8);
+            if (!name) return;
+            if (r.scenes.some((s) => s.name === name)) { notify('已有同名的情境'); return; }
+            const prompt = await askText(`「${name}」对歌曲的要求（可留空）`);
+            r.scenes.push({ name, prompt, words: '' });
+            save();
+            render();
+        });
+        chips.appendChild(add);
     };
     render();
     wrap.appendChild(chips);

@@ -20,7 +20,7 @@ const DEFAULTS = {
     disc: 'vinyl',                // 唱片样式：'vinyl' 黑胶 | 'color' 彩胶 | 'tape' 磁带 | 'cover' 封面
     palette: 'theme',             // 配色：'theme' 跟随酒馆美化 | 'cover' 跟随专辑封面取色
     customCss: '',                // 自定义 CSS
-    my: { bg: 'cover', image: '', bio: '' },   // 「我的」页面：顶部背景 'cover' 当前封面 | 'chat' 聊天背景 | 'image' 自选图片 | 'none'；简介文字
+    my: { bg: 'none', image: '', bio: '', v: 0 },   // 「我的」页面：顶部背景 'none' 无 | 'cover' 当前封面 | 'chat' 聊天背景 | 'image' 自选图片；简介文字；v 为这组设置的版本
     sections: {},                 // 设置页里各板块是否展开
     strip: { on: false, x: 0.5, y: 0.82, lines: 1, opacity: 1 },   // 歌词长条
     rec: {                        // 剧情配乐
@@ -93,6 +93,8 @@ export function settings() {
     const s = fill(store[KEY], DEFAULTS);
     if (s.panelForm !== 'card' && s.panelForm !== 'full') s.panelForm = 'card';   // 旧版的「底部抽屉」已取消
     if (s.nowForm !== 'sheet' && s.nowForm !== 'tab') s.nowForm = 'sheet';
+    // 0.4.2 把顶部背景的默认值设成了「当前封面」；0.4.3 起默认为「无」，已保存的旧默认值改回一次
+    if (!s.my.v) { if (s.my.bg === 'cover') s.my.bg = 'none'; s.my.v = 1; }
     return s;
 }
 

@@ -62,32 +62,10 @@ function stat(value, label) {
     return box;
 }
 
-/** 一组歌单：标题行（含右侧按钮）和列表。 */
-function listGroup(title, lists, buttons, empty, api, start) {
-    const bar = h('div', 'stm-sec-bar');
-    bar.append(h('div', 'stm-sec-title', `${title}（${lists.length}）`), ...buttons);
-    const box = h('div', 'stm-list');
-    if (!lists.length) hint(box, empty);
-    lists.forEach((list, i) => {
-        const row = h('div', 'stm-row stm-list-row stm-press');
-        row.style.setProperty('--i', Math.min(12, start + i));
-        const cover = h('div', 'stm-thumb');
-        const first = library.tracksOf(list.keys)[0];
-        if (first && first.cover) { const img = h('img'); img.alt = ''; img.loading = 'lazy'; img.src = first.cover; cover.appendChild(img); } else cover.appendChild(h('i', 'fa-solid fa-music'));
-        const text = h('div', 'stm-row-main');
-        const from = { netease: '网易云', qq: 'QQ 音乐', text: '文本清单' }[library.originOf(list)];
-        text.append(h('div', 'stm-row-title', list.name), h('div', 'stm-row-sub', from ? `${list.keys.length} 首 · ${from}` : `${list.keys.length} 首`));
-        row.append(cover, text, h('i', 'fa-solid fa-angle-right stm-row-go'));
-        row.addEventListener('click', () => api.go('detail', list.id));
-        box.appendChild(row);
-    });
-    return [bar, box];
-}
-
 /**
  * 「我的」首页：
- * 顶部为个人信息（背景可选当前封面 / 聊天背景 / 自选图片）、头像、名字、简介和三项数据（累计收听、收藏、本周收听）；
- * 其下为收藏、最近播放、播放排行三个入口；最后是歌单，分「创建的歌单」「导入的歌单」两组。
+ * 顶部为个人信息（背景可选当前封面 / 聊天背景 / 自选图片，默认无）、头像、名字、简介和三项数据（累计收听、收藏、本周收听）；
+ * 其下为收藏、最近播放、播放排行三个入口；最后是歌单，标题右侧依次为「导入」「新建」。
  */
 export function renderMy(box, api) {
     const l = library.lib();
@@ -131,12 +109,26 @@ export function renderMy(box, api) {
     });
     const imp = iconButton('fa-file-import', '导入歌单', 'stm-small');
     imp.addEventListener('click', () => openImport(api));
-    const mine = l.lists.filter((x) => library.originOf(x) === 'created');
-    const imported = l.lists.filter((x) => library.originOf(x) !== 'created');
-    box.append(hero, tiles,
-        ...listGroup('创建的歌单', mine, [create], '尚未创建歌单。', api, 0),
-        ...listGroup('导入的歌单', imported, [imp], '可从网易云、QQ 音乐歌单或文本清单导入。', api, mine.length));
-    if (settings().rec.ost.on) box.append(...ostGroup(api, mine.length + imported.length));
+    const bar = h('div', 'stm-sec-bar');
+    bar.append(h('div', 'stm-sec-title', `歌单（${l.lists.length}）`), imp, create);
+
+    const lists = h('div', 'stm-list');
+    if (!l.lists.length) hint(lists, '尚未创建歌单。可新建，或从网易云、QQ 音乐歌单、文本清单导入。');
+    l.lists.forEach((list, i) => {
+        const row = h('div', 'stm-row stm-list-row stm-press');
+        row.style.setProperty('--i', Math.min(12, i));
+        const cover = h('div', 'stm-thumb');
+        const first = library.tracksOf(list.keys)[0];
+        if (first && first.cover) { const img = h('img'); img.alt = ''; img.loading = 'lazy'; img.src = first.cover; cover.appendChild(img); } else cover.appendChild(h('i', 'fa-solid fa-music'));
+        const text = h('div', 'stm-row-main');
+        text.append(h('div', 'stm-row-title', list.name), h('div', 'stm-row-sub', `${list.keys.length} 首`));
+        row.append(cover, text, h('i', 'fa-solid fa-angle-right stm-row-go'));
+        row.addEventListener('click', () => api.go('detail', list.id));
+        lists.appendChild(row);
+    });
+
+    box.append(hero, tiles, bar, lists);
+    if (settings().rec.ost.on) box.append(...ostGroup(api, l.lists.length));
 }
 
 /** 剧情原声：每个角色一份，封面为角色头像。 */
@@ -239,11 +231,11 @@ function openImport(api) {
         const form = h('div', 'stm-import');
         const input = h('textarea', 'stm-input stm-textarea');
         input.rows = 5;
-        input.placeholder = '网易云或 QQ 音乐歌单的分享文字、链接；网易云歌单编号；或每行一首：歌名 - 歌手';
+        input.placeholder = '网易云、QQ 音乐歌单的分享文字或链接；网易云歌单编号；或每行一首：歌名 - 歌手';
         const name = h('input', 'stm-input');
         name.type = 'text';
         name.placeholder = '歌单名称（可留空）';
-        const status = h('div', 'stm-set-desc', '歌单数据仅保存在本地。读取歌单时只发送歌单编号，不发送链接中的用户编号。QQ 音乐歌单的歌曲按歌名和歌手在网易云中匹配。');
+        const status = h('div', 'stm-set-desc', '歌单数据仅保存在本地。读取歌单时只向接口发送歌单编号。');
         const run = h('button', 'stm-text-btn stm-press', '导入');
         run.type = 'button';
         run.addEventListener('click', async () => {

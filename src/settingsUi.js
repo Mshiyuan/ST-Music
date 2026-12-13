@@ -1,7 +1,7 @@
 // 设置页的内容。同一份内容既放在酒馆的扩展设置页里，也放在播放面板的「设置」页里。
 
 import { settings, save, ctx, notify, NAME } from './settings.js';
-import { h, makeSeg } from './dom.js';
+import { h, iconButton, makeSeg } from './dom.js';
 import * as rec from './rec.js';
 import * as ui from './ui.js';
 import * as strip from './strip.js';
@@ -53,7 +53,7 @@ function range(value, min, max, step, show, onChange) {
 }
 
 /** 长按：按住超过一定时间触发，之后的那次点击不再生效。 */
-function onLongPress(el, fn) {
+export function onLongPress(el, fn) {
     let timer = 0, sx = 0, sy = 0, fired = false;
     const cancel = () => clearTimeout(timer);
     el.addEventListener('pointerdown', (e) => {
@@ -384,15 +384,16 @@ function fillRec(target) {
         item('推荐间隔', '每隔若干条模型回复推荐一次。仅在推荐的那一条回复中加入说明。', stepper(r.every, 1, 20, (v) => { r.every = v; save(); })),
         item('每次推荐数量', '推荐的歌曲排在当前歌曲之后。', stepper(r.count, 1, 10, (v) => { r.count = v; save(); })),
     );
-    subhead(target, '找歌');
+    subhead(target, '找歌方式');
     cardIn(target)(
-        block('找歌方式', '单曲搜索：按搜索短语搜索单曲，结果按平台的匹配度和热度排序，热门歌曲较多。歌单检索：按搜索短语搜索歌单，从前几个歌单中随机取歌，冷门歌曲比例更高；经酒馆服务器请求网易云，只发送短语。向量匹配：在歌单检索的结果中按与标签的相似度排序，需要向量库；未安装向量库时按歌单检索处理。',
+        block('找歌方式', '单曲搜索：热门歌曲较多。歌单检索：从平台的歌单中取歌，冷门歌曲较多。向量匹配：按与标签的相似度排序，需要向量库。',
             makeSeg([{ value: 'song', label: '单曲搜索' }, { value: 'playlist', label: '歌单检索' }, { value: 'vector', label: '向量匹配' }], r.method, (v) => { r.method = v; save(); })),
-        item('从我的歌单推荐', '在说明中附上收藏和歌单里随机选取的歌曲，由模型从中选择符合剧情的歌，排在其余推荐之前。该条回复的输入增加约每首十余字。', toggle(r.fromLib.on, (v) => { r.fromLib.on = v; save(); })),
-        item('附上的歌曲数量', '每次推荐时附上的歌曲上限。', stepper(r.fromLib.max, 10, 200, (v) => { r.fromLib.max = v; save(); }, 10)),
     );
-    subhead(target, '情境');
-    cardIn(target)(sceneEditor(r));
+    subhead(target, '找歌范围');
+    cardIn(target)(
+        item('包含我的收藏与歌单', '由模型从收藏和歌单中挑选。每首约增加十余字输入。', toggle(r.fromLib.on, (v) => { r.fromLib.on = v; save(); })),
+        item('提供的歌曲数量', '每次推荐时提供的上限。', stepper(r.fromLib.max, 10, 200, (v) => { r.fromLib.max = v; save(); }, 10)),
+    );
     subhead(target, '剧情原声');
     cardIn(target)(
         item('记录剧情原声', '剧情配乐推荐、且播放超过 30 秒（或一半）的歌曲，按当前角色记录，显示在「我的」中。群聊不记录。', toggle(r.ost.on, (v) => { r.ost.on = v; save(); })),
@@ -422,34 +423,6 @@ function fillRec(target) {
     cardIn(target)(blockList());
 }
 
-/** 情境编辑：每个情境有名称、说明（附加给模型）、检索词（附加到搜索短语）。 */
-function sceneEditor(r) {
-    const box = h('div', 'stm-set-block stm-scene-edit');
-    box.appendChild(h('div', 'stm-set-desc', '在「选歌」页点选情境。说明附加给模型；检索词附加到每个搜索短语后。'));
-    const list = h('div', 'stm-scene-list');
-    const render = () => {
-        list.replaceChildren();
-        r.scenes.forEach((sc, i) => {
-            const row = h('div', 'stm-scene-row');
-            const name = textInput(sc.name, '名称', (v) => { if (r.scene === sc.name) r.scene = v.trim(); sc.name = v.trim(); save(); });
-            name.maxLength = 8;
-            const prompt = textInput(sc.prompt, '说明', (v) => { sc.prompt = v; save(); });
-            const words = textInput(sc.words, '检索词（可留空）', (v) => { sc.words = v; save(); });
-            const del = h('button', 'stm-text-btn stm-press', '删除');
-            del.type = 'button';
-            del.addEventListener('click', () => { if (r.scene === sc.name) r.scene = ''; r.scenes.splice(i, 1); save(); render(); });
-            const top = h('div', 'stm-scene-top');
-            top.append(name, del);
-            row.append(top, prompt, words);
-            list.appendChild(row);
-        });
-    };
-    render();
-    const add = textButton('添加情境', () => { r.scenes.push({ name: '新情境', prompt: '', words: '' }); save(); render(); });
-    box.append(list, add);
-    return box;
-}
-
 /** 黑名单：可按歌名或歌手搜索，每行可移出。 */
 function blockList() {
     const r = settings().rec;
@@ -466,8 +439,7 @@ function blockList() {
             const row = h('div', 'stm-block-row');
             const text = h('div', 'stm-block-text');
             text.append(h('div', 'stm-row-title', x.title), h('div', 'stm-row-sub', x.artist));
-            const out = h('button', 'stm-text-btn stm-press', '移出');
-            out.type = 'button';
+            const out = iconButton('fa-xmark', '移出黑名单', 'stm-small');
             out.addEventListener('click', () => { rec.unblock(rec.blockId(x)); render(); });
             row.append(text, out);
             list.appendChild(row);
