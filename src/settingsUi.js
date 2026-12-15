@@ -386,8 +386,8 @@ function fillRec(target) {
     );
     subhead(target, '找歌方式');
     cardIn(target)(
-        block('找歌方式', '单曲搜索：热门歌曲较多。歌单检索：从平台的歌单中取歌，冷门歌曲较多。向量匹配：按与标签的相似度排序，需要向量库。',
-            makeSeg([{ value: 'song', label: '单曲搜索' }, { value: 'playlist', label: '歌单检索' }, { value: 'vector', label: '向量匹配' }], r.method, (v) => { r.method = v; save(); })),
+        block('找歌方式', '可多选，结果交替排列。单曲搜索：热门歌曲较多。歌单检索：从平台的歌单中取歌，冷门歌曲较多。向量匹配：按与标签的相似度排序，需要向量库。',
+            methodChips(r)),
     );
     subhead(target, '找歌范围');
     cardIn(target)(
@@ -423,6 +423,25 @@ function fillRec(target) {
     cardIn(target)(blockList());
 }
 
+/** 找歌方式：可多选。只剩一种时，点击它不会取消。 */
+function methodChips(r) {
+    const box = h('div', 'stm-chips');
+    for (const [value, label] of [['song', '单曲搜索'], ['playlist', '歌单检索'], ['vector', '向量匹配']]) {
+        const b = h('button', 'stm-chip stm-press', label);
+        b.type = 'button';
+        b.classList.toggle('stm-on', r.methods.includes(value));
+        b.addEventListener('click', () => {
+            const on = r.methods.includes(value);
+            if (on && r.methods.length === 1) return;
+            r.methods = on ? r.methods.filter((x) => x !== value) : [...r.methods, value];
+            b.classList.toggle('stm-on', !on);
+            save();
+        });
+        box.appendChild(b);
+    }
+    return box;
+}
+
 /** 黑名单：可按歌名或歌手搜索，每行可移出。 */
 function blockList() {
     const r = settings().rec;
@@ -455,6 +474,126 @@ export function refreshBlockList() {
     for (const box of document.querySelectorAll('.stm-block-box')) box.replaceWith(blockList());
 }
 
+const CSS_SCOPES = [{ value: 'all', label: '整个插件' }, { value: 'my', label: '「我的」' }, { value: 'disc', label: '唱片页' }];
+
+/** 把内容作为文件下载。 */
+function downloadText(name, text, type) {
+    const url = URL.createObjectURL(new Blob([text], { type }));
+    const a = h('a');
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/**
+ * 自定义 CSS：若干个条目，每个条目有名称、作用范围和内容，按列表顺序生效（靠后的覆盖靠前的）。
+ * 可新建、导入、导出、调整顺序、删除；点击条目展开编辑。
+ */
+function cssManager() {
+    const s = settings();
+    const box = h('div', 'stm-set-block stm-css-box');
+    const list = h('div', 'stm-css-list');
+    let open = '';   // 当前展开的条目编号
+    const commit = () => { save(); ui.applyCustomCss(); };
+    const scopeName = (v) => (CSS_SCOPES.find((x) => x.value === v) || CSS_SCOPES[0]).label;
+    const add = (name, scope, css) => {
+        const x = { id: 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name: String(name || '').trim().slice(0, 30) || '未命名', scope: CSS_SCOPES.some((o) => o.value === scope) ? scope : 'all', css: String(css || '') };
+        s.cssList.push(x);
+        return x;
+    };
+
+    const file = h('input');
+    file.type = 'file';
+    file.accept = '.json,.css,application/json,text/css';
+    file.style.display = 'none';
+    file.addEventListener('change', async () => {
+        const f = file.files && file.files[0];
+        file.value = '';
+        if (!f) return;
+        try {
+            const text = await f.text();
+            let n = 0;
+            if (/\.css$/i.test(f.name)) { add(f.name.replace(/\.css$/i, ''), 'all', text); n = 1; }
+            else {
+                const data = JSON.parse(text);
+                const items = Array.isArray(data) ? data : data && Array.isArray(data.items) ? data.items : [];
+                for (const x of items) if (x && typeof x.css === 'string') { add(x.name, x.scope, x.css); n++; }
+            }
+            if (!n) { notify('文件中没有可导入的条目', 'warning'); return; }
+            commit(); render();
+            notify(`已导入 ${n} 个条目`);
+        } catch (e) { notify('无法读取该文件', 'warning'); }
+    });
+
+    const create = iconButton('fa-plus', '新建条目', 'stm-small');
+    create.addEventListener('click', async () => {
+        const name = await askText('条目名称');
+        if (!name) return;
+        open = add(name, 'all', '').id;
+        commit(); render();
+    });
+    const imp = iconButton('fa-file-import', '导入（.json 或 .css 文件）', 'stm-small');
+    imp.addEventListener('click', () => file.click());
+    const exp = iconButton('fa-file-export', '导出全部条目', 'stm-small');
+    exp.addEventListener('click', () => {
+        if (!s.cssList.length) { notify('没有可导出的条目'); return; }
+        const items = s.cssList.map((x) => ({ name: x.name, scope: x.scope, css: x.css }));
+        downloadText('随剧听-自定义CSS.json', JSON.stringify({ type: 'st-music-css', items }, null, 2), 'application/json');
+    });
+    const bar = h('div', 'stm-css-bar');
+    bar.append(h('div', 'stm-set-title', '自定义 CSS'), imp, exp, create);
+
+    const render = () => {
+        list.replaceChildren();
+        if (!s.cssList.length) { list.appendChild(h('div', 'stm-hint', '尚无条目')); return; }
+        s.cssList.forEach((x, i) => {
+            const row = h('div', 'stm-css-row');
+            const text = h('div', 'stm-block-text stm-press');
+            const title = h('div', 'stm-row-title', x.name);
+            const sub = h('div', 'stm-row-sub', scopeName(x.scope));
+            text.append(title, sub);
+            text.addEventListener('click', () => { open = open === x.id ? '' : x.id; render(); });
+            const up = iconButton('fa-arrow-up', '上移', 'stm-small');
+            up.disabled = i === 0;
+            up.addEventListener('click', () => { s.cssList.splice(i - 1, 0, s.cssList.splice(i, 1)[0]); commit(); render(); });
+            const down = iconButton('fa-arrow-down', '下移', 'stm-small');
+            down.disabled = i === s.cssList.length - 1;
+            down.addEventListener('click', () => { s.cssList.splice(i + 1, 0, s.cssList.splice(i, 1)[0]); commit(); render(); });
+            const del = iconButton('fa-trash-can', '删除', 'stm-small');
+            del.addEventListener('click', async () => {
+                const c = ctx();
+                let yes = true;
+                try { if (typeof c.callGenericPopup === 'function') yes = !!(await c.callGenericPopup(`删除条目「${x.name}」？`, (c.POPUP_TYPE && c.POPUP_TYPE.CONFIRM) || 2)); } catch (e) { yes = window.confirm(`删除条目「${x.name}」？`); }
+                if (!yes) return;
+                s.cssList.splice(s.cssList.indexOf(x), 1);
+                commit(); render();
+            });
+            row.append(text, up, down, del);
+            list.appendChild(row);
+            if (open !== x.id) return;
+            const edit = h('div', 'stm-css-edit');
+            const name = textInput(x.name, '条目名称', (v) => { x.name = v.trim().slice(0, 30) || '未命名'; title.textContent = x.name; save(); });
+            name.maxLength = 30;
+            const seg = makeSeg(CSS_SCOPES, x.scope, (v) => { x.scope = v; sub.textContent = scopeName(v); commit(); });
+            const css = h('textarea', 'stm-input stm-textarea stm-code');
+            css.rows = 6;
+            css.placeholder = x.scope === 'all' ? '#stm-panel { --stm-radius: 12px; }' : ':scope { }';
+            css.value = x.css;
+            css.addEventListener('input', () => { x.css = css.value; commit(); });
+            edit.append(name, seg, css);
+            list.appendChild(edit);
+        });
+    };
+    render();
+    box.append(bar,
+        h('div', 'stm-set-desc', '输入后立即生效，靠后的条目覆盖靠前的。面板为 #stm-panel，悬浮按钮为 #stm-fab，歌词长条为 .stm-strip；变量以 --stm- 开头。范围为「我的」或唱片页时只对该页面生效，页面本身写作 :scope。'),
+        list, file);
+    return box;
+}
+
 function fillLook(target) {
     const s = settings();
     const card = cardIn(target);
@@ -482,12 +621,7 @@ function fillLook(target) {
     );
 
     subhead(target, '自定义 CSS');
-    const css = h('textarea', 'stm-input stm-textarea stm-code');
-    css.rows = 6;
-    css.placeholder = '#stm-panel { --stm-radius: 12px; }';
-    css.value = s.customCss;
-    css.addEventListener('input', () => { s.customCss = css.value; save(); ui.applyCustomCss(); });
-    card(block('自定义 CSS', '输入后立即生效，可覆盖本扩展的全部样式。面板为 #stm-panel，悬浮按钮为 #stm-fab，歌词长条为 .stm-strip；颜色、圆角、动效时长等为 --stm- 开头的 CSS 变量。', css));
+    card(cssManager());
 
     subhead(target, '歌词长条');
     card(

@@ -248,17 +248,20 @@ function buildPanel() {
     go(settings().home === 'my' ? 'my' : 'now');
 }
 
-let formRun = null;   // 正在进行的卡片 / 全屏切换动画
+let formRun = null;    // 正在进行的卡片 / 全屏切换动画
+let formTail = null;   // 切到全屏后圆角收尾的清理函数
 
 /**
  * 卡片与全屏之间切换，带过渡：
  * 先记下切换前面板在屏幕上的位置和大小，立即换成新布局，再让面板外框从旧的位置和大小过渡到新的。
- * 外框用 translate + scale，内容做反向缩放保持原大小（不变形），超出外框的部分被裁掉；圆角按缩放比例修正。
- * 只改 transform，使用与页面切换相同的弹簧。
+ * 外框用 translate + scale；内容按外框宽度的比例整体等比缩放（不拉伸变形），高出外框的部分被裁掉；
+ * 底部的胶囊和底栏始终贴着外框的下边。
+ * 只改 transform，两个方向都使用弹簧（刚度 170、阻尼 18，约 0.8 秒，到位时略微过冲一次）。
  */
 function toggleFormAnimated() {
     const toForm = isCard() ? 'full' : 'card';
     const animated = canSlide() && panel.classList.contains('stm-open');
+    if (formTail) formTail();
     const first = panel.getBoundingClientRect();
     // 卡片形式下的圆角：切到全屏时取切换前的值，切回卡片时取切换后的值
     let cardR = formRun ? formRun.radius() : parseFloat(getComputedStyle(panel).borderTopLeftRadius) || 0;
@@ -272,21 +275,29 @@ function toggleFormAnimated() {
     if (toForm === 'card') cardR = parseFloat(getComputedStyle(panel).borderTopLeftRadius) || 0;
     const sx0 = first.width / last.width, sy0 = first.height / last.height;
     const dx0 = first.left - last.left, dy0 = first.top - last.top;
-    const kids = [...panel.children].filter((c) => c.offsetWidth && c.offsetHeight).map((c) => [c, c.offsetLeft, c.offsetTop]);
+    const kids = [...panel.children].filter((c) => c.offsetWidth && c.offsetHeight).map((c) => [c, c.offsetTop]);
+    const foot = panel.querySelector('.stm-foot');
     const at = (p) => ({ sx: sx0 + (1 - sx0) * p, sy: sy0 + (1 - sy0) * p, dx: dx0 * (1 - p), dy: dy0 * (1 - p) });
     // 关键帧里只放 transform：含有其他属性（例如圆角）时，浏览器会把整段动画放到主线程逐帧重绘，造成卡顿
     const targets = [[panel, (p) => {
         const s = at(p);
         return { transform: `translate(${s.dx}px, ${s.dy}px) scale(${s.sx}, ${s.sy})` };
     }]];
-    for (const [c, ox, oy] of kids) {
+    // 外框横向缩放 sx、纵向缩放 sy；子元素纵向再乘 sx / sy，合起来横纵都是 sx，内容等比缩放
+    for (const [c, oy] of kids) {
         targets.push([c, (p) => {
             const s = at(p);
-            return { transform: `translate(${(1 / s.sx - 1) * ox}px, ${(1 / s.sy - 1) * oy}px) scale(${1 / s.sx}, ${1 / s.sy})` };
+            return { transform: `translate(0px, ${(s.sx / s.sy - 1) * oy}px) scale(1, ${s.sx / s.sy})` };
         }]);
     }
-    // 圆角在动画期间固定不变：按卡片一端的缩放比例修正，使卡片一端的圆角与静止时相同；
-    // 全屏一端因此带有同样大小的圆角，动画结束时恢复为直角。
+    // 底部区域在内容里的位置按新布局的高度确定；外框较矮时把它上移到外框的下边
+    if (foot && foot.offsetHeight) {
+        targets.push([foot, (p) => {
+            const s = at(p);
+            return { transform: `translateY(${last.height * (s.sy / s.sx - 1)}px)` };
+        }]);
+    }
+    // 圆角在动画期间固定不变：按卡片一端的缩放比例修正，使卡片一端的圆角与静止时相同
     const cs = at(toForm === 'full' ? 0 : 1);
     const radius = `${cardR / cs.sx}px / ${cardR / cs.sy}px`;
     // 新布局的第一帧需要重新绘制背景模糊，耗时可能较长；动画的时钟在这一帧期间照常走，会造成跳帧。
@@ -310,9 +321,24 @@ function toggleFormAnimated() {
     requestAnimationFrame(() => requestAnimationFrame(() => {
         if (formRun !== run) return;
         // 起点的内联样式保留到动画结束（动画的值优先于内联样式），transform-origin 和圆角在此期间不变
-        ctl = spring.animate({ from: 0, to: 1, rest: 0.001, targets });
-        ctl.finished.then((done) => { if (done && formRun === run) { formRun = null; run.cancel(); } });
+        ctl = spring.animate({ from: 0, to: 1, rest: 0.002, spring: spring.FORM_SPRING, targets });
+        ctl.finished.then((done) => {
+            if (!done || formRun !== run) return;
+            formRun = null;
+            run.cancel();
+            if (toForm === 'full' && cardR) roundOff(radius);
+        });
     }));
+}
+
+/** 切到全屏后，圆角从卡片的大小过渡到直角，避免结束时突然变化。此时没有其他动画在进行。 */
+function roundOff(radius) {
+    panel.style.borderRadius = radius;
+    void panel.offsetWidth;
+    panel.style.transition = 'border-radius 180ms ease-out';
+    panel.style.borderRadius = '0px';
+    const timer = setTimeout(() => formTail && formTail(), 220);
+    formTail = () => { clearTimeout(timer); panel.style.transition = ''; panel.style.borderRadius = ''; formTail = null; };
 }
 
 /** 底部：当前歌曲的胶囊（唱片页以外显示）和底栏。 */
@@ -755,11 +781,22 @@ export function applyDiscStyle() {
     panel.dataset.palette = s.palette;
 }
 
-/** 自定义 CSS：放在页面最后一个 style 元素中，可覆盖本扩展的全部样式。 */
+const CSS_ROOTS = { my: '#stm-panel .stm-view[data-view="my"]', disc: '#stm-panel .stm-view[data-view="now"]' };
+
+/**
+ * 自定义 CSS：每个条目各占一个 style 元素，按顺序放在页面末尾，可覆盖本扩展的全部样式；
+ * 分开放置，某个条目写错时不影响其他条目。
+ * 范围为「我的」或唱片页的条目用 @scope 包住，只对该页面内的元素生效。
+ */
 export function applyCustomCss() {
-    let el = document.getElementById('stm-custom-css');
-    if (!el) { el = document.createElement('style'); el.id = 'stm-custom-css'; document.head.appendChild(el); }
-    el.textContent = settings().customCss || '';
+    for (const old of document.querySelectorAll('style[data-stm-css]')) old.remove();
+    for (const x of settings().cssList) {
+        if (!x.css || !x.css.trim()) continue;
+        const el = document.createElement('style');
+        el.dataset.stmCss = x.scope;
+        el.textContent = CSS_ROOTS[x.scope] ? `@scope (${CSS_ROOTS[x.scope]}) {\n${x.css}\n}` : x.css;
+        document.head.appendChild(el);
+    }
 }
 
 /** 单曲循环图标：循环箭头和中间的 1 画在同一个图形里，粗细一致。 */

@@ -178,34 +178,40 @@ async function pickPlayable(cands, count, token) {
 const shuffled = (a) => { const b = a.slice(); for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; };
 
 /**
- * 按找歌方式取候选，返回若干个列表（之后交替合并）。
+ * 按找歌方式取候选，返回若干个列表（之后交替合并）。找歌方式可同时选多种，各自的结果都加入。
  * song 单曲搜索：每个短语搜单曲，结果按平台排序（热门歌靠前）。
  * playlist 歌单检索：每个短语搜歌单，取前 3 个（至少 10 首的），从中随机取歌。
  * vector 向量匹配：先用歌单检索取候选，再按与标签的相似度排序（需要向量库，见 vector.js）；向量库不可用时按歌单检索的结果。
  */
 async function candidateLists(phrases, tags, token) {
-    const method = settings().rec.method;
-    if (method === 'song' || !phrases.length) {
+    const methods = settings().rec.methods;
+    const bySong = async () => {
         const results = await Promise.allSettled(phrases.map((p) => searchSongs(p)));
         return results.filter((x) => x.status === 'fulfilled').map((x) => x.value);
-    }
-    const perPhrase = await Promise.allSettled(phrases.map(async (p) => {
-        const found = (await searchPlaylists(p)).filter((x) => x.count >= 10).slice(0, 3);
-        const lists = await Promise.allSettled(found.map((x) => getPlaylist(x.id)));
-        return shuffled(lists.filter((x) => x.status === 'fulfilled').flatMap((x) => x.value)).slice(0, 60);
-    }));
+    };
+    const byPlaylist = async () => {
+        const perPhrase = await Promise.allSettled(phrases.map(async (p) => {
+            const found = (await searchPlaylists(p)).filter((x) => x.count >= 10).slice(0, 3);
+            const lists = await Promise.allSettled(found.map((x) => getPlaylist(x.id)));
+            return shuffled(lists.filter((x) => x.status === 'fulfilled').flatMap((x) => x.value)).slice(0, 60);
+        }));
+        return perPhrase.filter((x) => x.status === 'fulfilled').map((x) => x.value).filter((l) => l.length);
+    };
+    const useSong = methods.includes('song') || !phrases.length;
+    const usePlaylist = phrases.length && (methods.includes('playlist') || methods.includes('vector'));
+    const [songs, fromLists] = await Promise.all([useSong ? bySong() : [], usePlaylist ? byPlaylist() : []]);
     if (token !== runToken) return [];
-    let lists = perPhrase.filter((x) => x.status === 'fulfilled').map((x) => x.value).filter((l) => l.length);
-    // 歌单检索没有结果时退回单曲搜索
-    if (!lists.length) {
-        const results = await Promise.allSettled(phrases.map((p) => searchSongs(p)));
-        lists = results.filter((x) => x.status === 'fulfilled').map((x) => x.value);
+    const out = [];
+    if (fromLists.length && methods.includes('vector')) {
+        const ranked = await vector.rank(fromLists.flat(), tags).catch(() => null);
+        if (ranked && ranked.length) out.push(ranked);
     }
-    if (method === 'vector') {
-        const ranked = await vector.rank(lists.flat(), tags).catch(() => null);
-        if (ranked && ranked.length) return [ranked];
-    }
-    return lists;
+    // 选了歌单检索，或向量库不可用时，使用歌单检索的原始结果
+    if (methods.includes('playlist') || !out.length) out.push(...fromLists);
+    out.push(...songs);
+    // 歌单检索没有结果、又没有选单曲搜索时，退回单曲搜索
+    if (!out.length && !useSong) out.push(...await bySong());
+    return out;
 }
 
 async function recommend(manual) {

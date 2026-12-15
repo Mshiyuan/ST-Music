@@ -5,6 +5,7 @@ import { h, iconButton, songRow, hint, fmtDuration } from './dom.js';
 import * as player from './player.js';
 import * as library from './library.js';
 import { askText } from './settingsUi.js';
+import { renderStats } from './stats.js';
 
 export const askName = (title, value = '') => askText(title, value);
 
@@ -64,7 +65,7 @@ function stat(value, label) {
 
 /**
  * 「我的」首页：
- * 顶部为个人信息（背景可选当前封面 / 聊天背景 / 自选图片，默认无）、头像、名字、简介和三项数据（累计收听、收藏、本周收听）；
+ * 顶部为个人信息（背景可选当前封面 / 聊天背景 / 自选图片，默认无）、头像、名字、简介和三项数据（累计收听、收藏、本周收听），点击三项数据进入收听统计；
  * 其下为收藏、最近播放、播放排行三个入口；最后是歌单，标题右侧依次为「导入」「新建」。
  */
 export function renderMy(box, api) {
@@ -93,6 +94,10 @@ export function renderMy(box, api) {
     top.append(avatar, info);
     const stats = h('div', 'stm-hero-stats');
     stats.append(stat(fmtDuration(l.totalSec), '累计收听'), stat(String(l.fav.length), '收藏'), stat(fmtDuration(weekSeconds(l)), '本周收听'));
+    // 点击三项数据进入收听统计
+    stats.classList.add('stm-press');
+    stats.title = '收听统计';
+    stats.addEventListener('click', () => api.go('detail', 'stats'));
     hero.append(bg, top, stats);
 
     const tiles = h('div', 'stm-tiles');
@@ -159,6 +164,7 @@ function ostGroup(api, start) {
 
 /** 详情页：收藏、最近播放、播放排行，或某一个歌单。 */
 export function renderDetail(box, arg, api) {
+    if (arg === 'stats') { renderStats(box); return; }
     box.replaceChildren();
     const list = library.getList(arg);
     let title, tracks, subOf = null;

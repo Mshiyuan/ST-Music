@@ -137,12 +137,23 @@ export function removeFromList(id, key) {
 
 // ---------- 播放记录 ----------
 
+/** 日期的记录键：'YYYY-MM-DD'（本地时间）。 */
+export const dayKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
 /** 一首歌播放够久后记一次：进入最近播放，播放次数加一。 */
 export function countPlay(track) {
     const l = lib();
     remember(track);
     l.recent = [track.key, ...l.recent.filter((k) => k !== track.key)].slice(0, RECENT_MAX);
     l.plays[track.key] = (l.plays[track.key] || 0) + 1;
+    // 按日期另记一份播放次数，供收听统计的每周排行使用；保留的天数与收听时长相同
+    const day = dayKey(new Date());
+    if (!l.days[day]) {
+        l.days[day] = {};
+        const days = Object.keys(l.days).sort();
+        while (days.length > KEEP_DAYS) delete l.days[days.shift()];
+    }
+    l.days[day][track.key] = (l.days[day][track.key] || 0) + 1;
     addOst(track);
     prune();
     changed();
@@ -197,24 +208,48 @@ export function parsePlaylistInput(text) {
  * 请求只发往网易云自己的域名。隐私歌单的页面不含编号，返回 null。
  */
 export async function resolveShort(url) {
-    const c = globalThis.SillyTavern.getContext();
-    const res = await fetch('/api/search/visit', {
-        method: 'POST',
-        headers: c.getRequestHeaders(),
-        body: JSON.stringify({ url, html: true }),
-    });
-    if (!res.ok) throw new Error('visit');
-    const html = await res.text();
+    const html = await visitPage(url);
     const m = /"info":\{"id":(\d+)/.exec(html) || /playlist\?id=(\d+)/.exec(html);
-    return m ? m[1] : null;
+    if (!m) return null;
+    // 同一个页面里带有歌单名，记下来供导入时使用，省去一次请求
+    const t = /<meta property="og:title" content="([^"]*)"/.exec(html) || /<title>([^<]*?) - 歌单 - 网易云音乐<\/title>/.exec(html);
+    if (t && t[1].trim()) pageNames.set(m[1], decodeEntities(t[1]).trim().slice(0, 40));
+    return m[1];
 }
+
+const pageNames = new Map();   // 歌单编号 -> 从短链接页面里读到的歌单名
+
+function decodeEntities(text) {
+    const el = document.createElement('textarea');
+    el.innerHTML = text;
+    return el.value;
+}
+
+/**
+ * 通过酒馆服务器打开一个网页，返回页面内容。
+ * 酒馆服务器到目标网站的连接偶尔会中断或一直没有回应：每次最多等 15 秒，失败后再试一次；两次都失败时抛出错误。
+ */
+async function visitPage(url) {
+    const c = globalThis.SillyTavern.getContext();
+    for (let n = 0; n < 2; n++) {
+        const stop = new AbortController();
+        const timer = setTimeout(() => stop.abort(), VISIT_TIMEOUT);
+        try {
+            const res = await fetch('/api/search/visit', { method: 'POST', headers: c.getRequestHeaders(), body: JSON.stringify({ url, html: true }), signal: stop.signal });
+            if (res.ok) return await res.text();
+        } catch (e) { /* 再试一次 */ } finally { clearTimeout(timer); }
+    }
+    throw new Error('visit');
+}
+
+const VISIT_TIMEOUT = 15000;   // 打开一个网页最多等待的毫秒数
 
 /**
  * 读取网易云歌单并存为本地歌单，返回 { list, count }。
  * 未填写名称时使用网易云中的歌单名；读不到歌单名时用「导入的歌单 + 编号」。
  */
 export async function importPlaylist(id, name) {
-    const [tracks, title] = await Promise.all([getPlaylist(id), name ? '' : getPlaylistName(id)]);
+    const [tracks, title] = await Promise.all([getPlaylist(id), name ? '' : (pageNames.get(String(id)) || getPlaylistName(id))]);
     if (!tracks.length) throw new Error('empty');
     const list = createList(name || title || `导入的歌单 ${id}`, 'netease');
     return { list, count: addToList(list.id, tracks) };
@@ -246,10 +281,7 @@ export function directTrack(url) {
 
 /** 通过酒馆服务器打开网易云短链接，取单曲编号。取不到时返回 null。 */
 export async function resolveSongShort(url) {
-    const c = globalThis.SillyTavern.getContext();
-    const res = await fetch('/api/search/visit', { method: 'POST', headers: c.getRequestHeaders(), body: JSON.stringify({ url, html: true }) });
-    if (!res.ok) throw new Error('visit');
-    const html = await res.text();
+    const html = await visitPage(url);
     const m = /song\?id=(\d+)/.exec(html) || /"songId"\s*:\s*"?(\d+)/.exec(html);
     return m ? m[1] : null;
 }
@@ -270,10 +302,7 @@ export function parseQQInput(text) {
 
 /** 通过酒馆服务器打开 QQ 音乐短链接，从跳转后的页面里取歌单编号。取不到时返回 null。 */
 export async function resolveQQShort(url) {
-    const c = globalThis.SillyTavern.getContext();
-    const res = await fetch('/api/search/visit', { method: 'POST', headers: c.getRequestHeaders(), body: JSON.stringify({ url, html: true }) });
-    if (!res.ok) throw new Error('visit');
-    const html = await res.text();
+    const html = await visitPage(url);
     const m = /[?&](?:id|disstid)=(\d{5,})/.exec(html) || /"(?:disstid|dissid|tid)"\s*:\s*"?(\d{5,})/.exec(html) || /playlist\/(\d{5,})/.exec(html);
     return m ? m[1] : null;
 }
